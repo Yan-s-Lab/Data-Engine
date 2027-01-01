@@ -1,0 +1,29 @@
+# Pool v2, step 2: normalize anchors into dataloader/real_manifest.jsonl.
+# Then shard it for 8 ComfyUI instances:
+#   python synth/shard_manifest.py --shards 8 \
+#     --manifest artifacts/runs/yk003/body_pose_coco/v2_anchor_norm/dataloader/real_manifest.jsonl \
+#     --out-dir artifacts/runs/yk003/body_pose_coco/v2_anchor_norm/dataloader/shards
+run:
+  run_id: v2_anchor_norm
+  artifacts_root: artifacts/runs/yk003/body_pose_coco
+
+dataloader:
+  real_dir: artifacts/runs/yk003/body_pose_coco/v2_anchor_subset/label/anchor_subset/
+  image_dir: artifacts/runs/yk003/body_pose_coco/v2_anchor_subset/label/anchor_subset/images
+  label_format: coco
+  label_file: artifacts/runs/yk003/body_pose_coco/v2_anchor_subset/label/anchor_subset/labels/pose_annotations_single_person_subset.json
+  require_labels: true
+  patterns: ["*.jpg"]
+  naming:
+    canonicalize_names: true
+    services_id: yk003
+    task_name: body_pose_coco
+    filename_template: ${services_id}__${task_name}__${seq_id_padded}
+    id_width: 4
+    id_start: 1
+    target_image_ext: .jpg
+    materialize_mode: copy
+
+pipeline:
+  steps: [dataloader]
+  resume_from_artifacts: true

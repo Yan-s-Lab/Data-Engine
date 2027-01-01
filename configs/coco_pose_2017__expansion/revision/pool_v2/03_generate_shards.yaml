@@ -1,0 +1,87 @@
+# Pool v2, step 3: generate ONE frozen parent pool on 8 ComfyUI instances.
+# Instance i listens on port 818i, runs on GPU i, and writes to data/comfyui/output_i.
+# Run (image-guided first, then prompt-only, so instances do not swap models mid-run):
+#   python pipelines/run_pose_study.py --study configs/.../pool_v2/03_generate_shards.yaml --only 'canny_*'
+#   python pipelines/run_pose_study.py --study configs/.../pool_v2/03_generate_shards.yaml --only 'prompt_*'
+# Same workflows and settings as generation/body_pose_coco__prompt{,_canny}.yaml.
+study:
+  name: v2_generation
+  artifacts_root: artifacts/runs/yk003/body_pose_coco
+  seeds: [0]
+  devices: [cpu]               # generation clients only talk to ComfyUI
+  jobs_per_device: 8
+  defaults:
+    pipeline:
+      steps: [generate]
+    generate:
+      backend: comfyui
+      manifest: {}
+      comfyui:
+        base_url: "http://127.0.0.1:818{shard}"
+        output_dir: "data/comfyui/output_{shard}"
+        wait_mode: history
+        non_blocking: true
+        max_inflight: 2
+        on_timeout: retry
+        timeout_retries: 2
+        client_id: yk003
+        timeout_sec: 1800
+        poll_interval_sec: 1.0
+
+conditions:
+  - name: canny_s{shard}
+    matrix: {shard: [0, 1, 2, 3, 4, 5, 6, 7]}
+    generate:
+      real_manifest: "artifacts/runs/yk003/body_pose_coco/v2_anchor_norm/dataloader/shards/real_manifest_{shard}.jsonl"
+      synth_per_real: 4
+      seed_base: "1024{shard}000"
+      manifest: {guide_type: image_guided}
+      comfyui:
+        workflow: configs/examples/comfyui/flux_canny_model_example.json
+        seed_node_id: "3"
+        seed_input_key: seed
+        prompt:
+          node_id: "23"
+          input_key: text
+          template_file: configs/coco_pose_2017__expansion/generation/prompt.txt
+          render_template: false
+          sample_alternatives: true   # resolve {a|b} groups per sample (ComfyUI's API does not)
+        filename_prefix:
+          node_id: "9"
+          input_key: filename_prefix
+          template: "{client_id}__{run_id}__{anchor_image_stem}"
+        anchor_images:
+          - name: canny_control
+            node_id: "17"
+            input_key: image
+            path_field: image_path
+            upload: true
+            upload_overwrite: true
+            upload_subfolder: ""
+        anchor_filter:
+          max_long_edge: 1980
+
+  - name: prompt_s{shard}
+    matrix: {shard: [0, 1, 2, 3, 4, 5, 6, 7]}
+    generate:
+      max_synth_samples: 75      # x 8 shards = 600 prompt-only images
+      seed_base: "9919{shard}0000"
+      manifest: {guide_type: prompt}
+      comfyui:
+        workflow: configs/examples/comfyui/flux_dev.json
+        seed_node_id: "25"
+        seed_input_key: noise_seed
+        prompt:
+          node_id: "6"
+          input_key: text
+          template_file: configs/coco_pose_2017__expansion/generation/prompt.txt
+          render_template: false
+          sample_alternatives: true   # resolve {a|b} groups per sample (ComfyUI's API does not)
+        filename_prefix:
+          node_id: "9"
+          input_key: filename_prefix
+          template: "{client_id}__{run_id}__{sample_index}"
+        batch_size:
+          node_id: "27"
+          input_key: batch_size
+          value: 1

@@ -1,0 +1,18 @@
+# Pool v2, step 9: YOLO26x-pose pseudo-labels for every image in the parent pool, so every
+# selection strategy (including random and two_stage_reject) has labels.
+run:
+  run_id: v2_pool_annotation
+  artifacts_root: artifacts/runs/yk003/body_pose_coco
+annotation:
+  input_manifest: artifacts/runs/yk003/body_pose_coco/v2_pool/pool_manifest.jsonl
+  model: third_party/yolo26x-pose.pt
+  device: '0'
+  conf: 0.25
+  iou: 0.45
+  vis_threshold: 0.5
+  val_ratio: 0.2
+  seed: 42
+pipeline:
+  steps:
+  - annotation
+  resume_from_artifacts: true

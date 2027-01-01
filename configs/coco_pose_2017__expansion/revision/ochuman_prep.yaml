@@ -1,0 +1,22 @@
+# External (OOD) evaluation set: OCHuman, COCO 17-keypoint format, evaluation only.
+# Download from https://github.com/liruilong940607/OCHumanApi (or the OpenDataLab mirror on
+# ModelScope, OpenDataLab/OCHuman: raw/OCHuman.tar.gz.00; see docs/pose_study.md):
+#   images.tar.gz -> artifacts/datasets/ochuman/images/
+#   ochuman_coco_format_test_range_0.00_1.00.json -> artifacts/datasets/ochuman/
+# Nothing from OCHuman is used for training, thresholds, or checkpoint selection.
+run:
+  run_id: ochuman
+  artifacts_root: artifacts/runs/ood
+
+coco_to_yolo_pose:
+  annotation_json: artifacts/datasets/ochuman/ochuman_coco_format_test_range_0.00_1.00.json
+  images_dir: artifacts/datasets/ochuman/images
+  output_name: ochuman_test
+  eval_only: true
+  min_keypoints: 1   # keep every person with at least one labelled keypoint
+
+pipeline:
+  steps: [coco_to_yolo_pose]
+  resume_from_artifacts: true
+
+# Output: artifacts/runs/ood/ochuman/label/ochuman_test/dataset.yaml (split: test)

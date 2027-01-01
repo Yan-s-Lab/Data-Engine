@@ -1,0 +1,20 @@
+# Pool v2, step 10: audit YOLO26x-pose pseudo-labels with an independent estimator
+# (rtmlib: YOLOX + RTMPose, ONNX) on images the structural gate accepted and rejected.
+# Needs: pip install rtmlib onnxruntime
+run:
+  run_id: v2_pool_audit
+  artifacts_root: artifacts/runs/yk003/body_pose_coco
+
+audit_pseudo_labels:
+  filter1_scores: artifacts/runs/yk003/body_pose_coco/v2_pool_filter1/filter/filter1_scores.jsonl
+  filter2_scores: artifacts/runs/yk003/body_pose_coco/v2_pool_filter2/filter/filter2_scores.jsonl
+  annotation_manifest: artifacts/runs/yk003/body_pose_coco/v2_pool_annotation/label/ai_annotations_manifest.jsonl
+  semantic_threshold: -0.1367
+  per_stratum: 200
+  seed: 0
+  rtm_mode: balanced
+  device: cpu
+
+pipeline:
+  steps: [audit_pseudo_labels]
+  resume_from_artifacts: true

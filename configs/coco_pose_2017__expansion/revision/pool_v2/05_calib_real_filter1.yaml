@@ -1,0 +1,56 @@
+# Pool v2, step 5: score REAL training images with filter1 to calibrate the semantic threshold.
+#   python filter/utils/build_image_dir_manifest.py \
+#     --image-dir artifacts/runs/yk003/body_pose_coco/body_pose_coco_real/label/real_train_anchor/images/train \
+#     --out artifacts/runs/yk003/body_pose_coco/v2_calibration/real_train_images.jsonl
+#   python pipelines/run_managed_pipeline.py --config <this file>
+#   python filter/utils/calibrate_margin_threshold.py --percentile 5 \
+#     --scores artifacts/runs/yk003/body_pose_coco/v2_calib_real_filter1/filter/filter1_scores.jsonl \
+#     --out artifacts/runs/yk003/body_pose_coco/v2_calibration/semantic_threshold.json
+# The threshold below is a placeholder: real-image decisions are not used, only margins.
+run:
+  run_id: v2_calib_real_filter1
+  artifacts_root: artifacts/runs/yk003/body_pose_coco
+filter:
+  input_manifests: artifacts/runs/yk003/body_pose_coco/v2_calibration/real_train_images.jsonl
+  siglip2_margin_threshold: 0.0
+  clip:
+    model_id: google/siglip2-so400m-patch16-naflex
+    device: auto
+    compared_prompt:
+      positive:
+      - a photo contains human
+      - a photo contains person
+      - The person in the photo has a clear torso and normal physiological structure
+      - a photo of one or more people
+      - a real-world photo containing people
+      - a natural human pose in a real-life scene
+      - one or more people with visible body poses
+      - people with distinguishable body positions
+      - a full-body or mostly visible human figure
+      - one or more people with visible arms and legs
+      - a photo suitable for human pose estimation
+      - people in natural standing, walking, or moving poses
+      - a realistic scene with one or more humans visible
+      - a realistic photo of people in natural poses
+      - a natural scene containing people
+      negative:
+      - a photo with no person
+      - a landscape or object without people
+      - a close-up photo of a face
+      - a portrait photo focusing only on the face
+      - a close-up of a hand or fingers
+      - a close-up of legs or feet only
+      - a cropped image showing only part of a person
+      - a body part close-up without the full pose
+      - a person heavily cut off by the image border
+      - a severely occluded person
+      - multiple people heavily overlapping and hard to distinguish
+      - a distorted human body
+      - a person with missing limbs
+      - a person with extra limbs
+      - a cartoon style image
+      - 3d rendered character
+pipeline:
+  steps:
+  - filter
+  resume_from_artifacts: true

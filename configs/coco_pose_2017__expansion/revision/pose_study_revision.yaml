@@ -1,0 +1,272 @@
+# Controlled multi-seed pose study on one frozen synthetic parent pool (pool_v2/).
+#   python pipelines/run_pose_study.py --study configs/coco_pose_2017__expansion/revision/pose_study_revision.yaml
+# See docs/pose_study.md for prerequisites and the run order.
+#
+# Protocol shared by every cell:
+#   - real images: COCO val2017 split from body_pose_real_only_prep.yaml (seed 42):
+#     1589 train, 280 anchor-val (checkpoint selection only), 329 held-out test
+#     (evaluated once at the end)
+#   - no early stopping (patience > epochs): every cell runs the same number of epochs
+#   - report the last checkpoint (and best-on-anchor-val as a secondary target)
+#   - synthetic images: k = 479 drawn from ONE parent pool by a selection strategy;
+#     within a block every condition has the same number of training images, hence the
+#     same number of updates; duplicated real images fill slots that synthetic images do not
+#   - subsamples are nested for a fixed seed
+#
+# Real-only cells (no synthetic data needed):
+#   --only 'A0_*,A_real,A_os,L400_real,L400_os,I_real,I_os,IL400_real,IL400_os'
+study:
+  name: pose_revision_v2
+  artifacts_root: artifacts/runs/yk003/pose_study
+  seeds: [0, 1, 2, 3, 4]
+  devices: [0, 1, 2, 3, 4, 5, 6, 7]
+  jobs_per_device: 2          # 16 cells at once; 128 cores / (6 workers + 1) per cell
+  reference_condition: A_real
+  vars:
+    real_anchor: artifacts/runs/yk003/body_pose_coco/body_pose_coco_real/label/real_train_anchor
+    holdout: artifacts/runs/yk003/body_pose_coco/body_pose_coco_real/label/real_test_holdout
+    ochuman_yaml: artifacts/runs/ood/ochuman/label/ochuman_test/dataset.yaml
+    k: 479                    # synthetic images per cell (the original raw-pool size)
+    k_small: 380              # = two-stage rejected count in pool v2; used for the reject comparison
+    pool_filter1: artifacts/runs/yk003/body_pose_coco/v2_pool_filter1/filter/filter1_scores.jsonl
+    pool_filter2: artifacts/runs/yk003/body_pose_coco/v2_pool_filter2/filter/filter2_scores.jsonl
+    pool_labels: artifacts/runs/yk003/body_pose_coco/v2_pool_annotation/label/ai_annotations_manifest.jsonl
+    pool_generation: artifacts/runs/yk003/body_pose_coco/v2_generation/*/generate/synth_manifest.jsonl
+    pool_anchors: artifacts/runs/yk003/body_pose_coco/v2_anchor_norm/dataloader/real_manifest.jsonl
+    # Set from artifacts/runs/yk003/body_pose_coco/v2_calibration/semantic_threshold.json
+    # (5th percentile of SigLIP2 margins on real training images).
+    semantic_threshold: -0.1367   # 5th percentile of real-train margins (v2_calibration/semantic_threshold.json)
+  defaults:
+    pipeline:
+      steps: [build_mixed, train_yolo_pose, eval_yolo_pose]
+    build_mixed:
+      output_name: train_set
+      real_train_dataset: "{real_anchor}"
+      shared_eval_dataset: "{holdout}"
+      checkpoint_val: anchor
+      seed: "{seed}"
+      link_mode: hardlink
+    select_synth:
+      filter1_scores: "{pool_filter1}"
+      filter2_scores: "{pool_filter2}"
+      annotation_manifest: "{pool_labels}"
+      semantic_threshold: "{semantic_threshold}"
+      k: "{k}"
+      seed: "{seed}"
+    train_yolo:
+      dataset_yaml: "{run_dir}/label/train_set/dataset.yaml"
+      model: yolo11s-pose.pt
+      epochs: 100
+      imgsz: 640
+      batch: 16
+      workers: 6
+      patience: 101           # > epochs: early stopping disabled
+      seed: "{seed}"
+      deterministic: true
+      extra_args:
+        plots: false          # per-epoch curves stay in results.csv; avoids font downloads
+    eval_yolo:
+      checkpoint: auto
+      checkpoint_select: last
+      targets:
+        - name: holdout
+          dataset_yaml: "{run_dir}/label/train_set/dataset.yaml"
+          split: test
+        - name: holdout_best
+          dataset_yaml: "{run_dir}/label/train_set/dataset.yaml"
+          split: test
+          checkpoint_select: best
+        - name: ochuman
+          dataset_yaml: "{ochuman_yaml}"
+          split: test
+          optional: true      # skipped until OCHuman is prepared; re-run the study to fill in
+
+conditions:
+  # --- Pretrained initialization without fine-tuning ----------------------------------
+  - name: A0_pretrained_no_finetune
+    seeds: [0]
+    reference: null
+    pipeline:
+      steps: [build_mixed, eval_yolo_pose]
+    eval_yolo:
+      checkpoint: yolo11s-pose.pt
+      targets:
+        - name: holdout
+          dataset_yaml: "{run_dir}/label/train_set/dataset.yaml"
+          split: test
+        - name: ochuman
+          dataset_yaml: "{ochuman_yaml}"
+          split: test
+          optional: true
+
+  # --- Full real budget (1589 images) ---------------------------------------------------
+  - name: A_real                      # real only: fewer updates than the cells below
+    reference: null
+  - name: A_os                        # real + k duplicated real images
+    build_mixed:
+      extra_train_slots: "{k}"
+  - name: S_{strategy}                # real + k synthetic images chosen by {strategy}
+    matrix:
+      strategy: [random, two_stage_gate, semantic_gate, structural_gate, semantic_topk,
+                 structural_topk]
+    reference: [A_os, S_random]
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+    build_mixed:
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+
+  - name: S380_{strategy}             # accepted vs rejected vs random at k_small, slots topped up
+    matrix:                            # with duplicated real images to the same total as A_os
+      strategy: [random, two_stage_gate, two_stage_reject]
+    reference: [A_os, S380_random, S380_two_stage_reject]
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+      k: "{k_small}"
+    build_mixed:
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+
+  # --- Synthetic only (domain gap) ------------------------------------------------------
+  - name: B_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: B_random
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+    build_mixed:
+      real_count: 0
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+
+  # --- Low real budget (400 images, about 1/4) --------------------------------------------
+  - name: L400_real
+    reference: null
+    build_mixed:
+      real_count: 400
+  - name: L400_os
+    reference: L400_real
+    build_mixed:
+      real_count: 400
+      extra_train_slots: "{k}"
+  - name: L400_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: [L400_os, L400_random]
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+    build_mixed:
+      real_count: 400
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+
+  # --- 400-image budget with anchors restricted to the budget ----------------------------
+  # Image-guided samples whose edge-map anchor lies outside the cell's 400 real images are
+  # excluded, so synthetic data carries no pose structure from real images the
+  # duplicated-real control does not see. Prompt-only samples are always eligible.
+  - name: L400A_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: [L400_os, "L400_{strategy}", L400A_random]
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+      anchor_scope:
+        generation_manifests: "{pool_generation}"
+        anchor_manifest: "{pool_anchors}"
+        real_train_dataset: "{real_anchor}"
+        real_count: 400
+        seed: "{seed}"
+    build_mixed:
+      real_count: 400
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+  - name: IL400A_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: [IL400_os, "IL400_{strategy}", IL400A_random]
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+      anchor_scope:
+        generation_manifests: "{pool_generation}"
+        anchor_manifest: "{pool_anchors}"
+        real_train_dataset: "{real_anchor}"
+        real_count: 400
+        seed: "{seed}"
+    build_mixed:
+      real_count: 400
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+
+  # --- ImageNet-only backbone init (no COCO-pose pretraining): the low-data setting -----
+  # A0 shows the COCO-pose-pretrained model already scores above every fine-tuned cell,
+  # so the I_* cells (backbone from ImageNet classification, pose head from scratch) are
+  # the primary low-data comparison. Real-only I cells need no synthetic data.
+  - name: I_real
+    reference: null
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+  - name: I_os
+    reference: I_real
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    build_mixed:
+      extra_train_slots: "{k}"
+  - name: I_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: [I_os, I_random]
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+    build_mixed:
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+  - name: I380_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate, two_stage_reject]
+    reference: [I_os, I380_random, I380_two_stage_reject]
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+      k: "{k_small}"
+    build_mixed:
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"
+  - name: IL400_real
+    reference: null
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    build_mixed:
+      real_count: 400
+  - name: IL400_os
+    reference: IL400_real
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    build_mixed:
+      real_count: 400
+      extra_train_slots: "{k}"
+  - name: IL400_{strategy}
+    matrix:
+      strategy: [random, two_stage_gate]
+    reference: [IL400_os, IL400_random]
+    train_yolo: {model: yolo11s-pose.yaml, init_weights: yolo11s-cls.pt}
+    pipeline:
+      steps: [select_synth, build_mixed, train_yolo_pose, eval_yolo_pose]
+    select_synth:
+      strategy: "{strategy}"
+    build_mixed:
+      real_count: 400
+      synth_manifest: "{run_dir}/label/synth_selection/selection.jsonl"
+      extra_train_slots: "{k}"

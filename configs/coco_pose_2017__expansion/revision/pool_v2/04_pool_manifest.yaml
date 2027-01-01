@@ -1,0 +1,23 @@
+# Pool v2, step 4: one manifest for the whole parent pool (all 16 generation shards).
+#   python filter/utils/build_siglip2_input_manifest.py \
+#     --config configs/coco_pose_2017__expansion/revision/pool_v2/04_pool_manifest.yaml \
+#     --out artifacts/runs/yk003/body_pose_coco/v2_pool/pool_manifest.jsonl
+filter_input_configs:
+  input_manifests:
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s0__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s1__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s2__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s3__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s4__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s5__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s6__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/canny_s7__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s0__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s1__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s2__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s3__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s4__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s5__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s6__s0/generate/synth_manifest.jsonl
+    - artifacts/runs/yk003/body_pose_coco/v2_generation/prompt_s7__s0/generate/synth_manifest.jsonl
+output: artifacts/runs/yk003/body_pose_coco/v2_pool/pool_manifest.jsonl
